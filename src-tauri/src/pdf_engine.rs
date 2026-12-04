@@ -938,7 +938,7 @@ pub fn read_invoice_files(paths: Vec<String>) -> Result<Vec<FileData>, String> {
     // ~4MB in base64 — the thumbnail is only ~30KB, a 100x reduction in IPC data.
     // The original file path is passed so Rust can read the full image for OCR/PDF.
     // For PDF files, data_url is empty — they are rendered via render_and_ocr_pdf.
-    const THUMB_MAX_DIM: u32 = 600; // Thumbnail max longest side in pixels
+    const THUMB_MAX_DIM: u32 = 2000; // Thumbnail max longest side in pixels (was 600: preview looked blurry)
 
     let parallel_results: Vec<FileData> = non_ofd_paths
         .par_iter()
@@ -986,7 +986,7 @@ pub fn read_invoice_files(paths: Vec<String>) -> Result<Vec<FileData>, String> {
                         let scale = THUMB_MAX_DIM as f32 / longest as f32;
                         let new_w = (ow as f32 * scale).round() as u32;
                         let new_h = (oh as f32 * scale).round() as u32;
-                        img.resize_exact(new_w, new_h, image::imageops::FilterType::Triangle)
+                        img.resize_exact(new_w, new_h, image::imageops::FilterType::Lanczos3)
                     } else {
                         img
                     };
@@ -1025,7 +1025,10 @@ pub fn read_invoice_files(paths: Vec<String>) -> Result<Vec<FileData>, String> {
 fn encode_thumbnail_jpeg(img: &image::DynamicImage) -> Option<String> {
     use base64::Engine;
     let mut buf = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut buf, image::ImageFormat::Jpeg).ok()?;
+    // JPEG has no alpha channel; convert to RGB first and use quality 90 (default 75 is blurry on text)
+    let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 90);
+    enc.encode_image(&rgb).ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
     Some(format!("data:image/jpeg;base64,{}", b64))
 }
